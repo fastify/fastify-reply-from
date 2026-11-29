@@ -78,6 +78,7 @@ declare namespace fastifyReplyFrom {
     contentType?: string;
     retryDelay?: (details: RetryDetails) => number | null;
     retriesCount?: number;
+    maxRetriesOn503?: number;
     onResponse?: (
       request: FastifyRequest<RequestGenericInterface, RawServerBase>,
       reply: FastifyReply<RouteGenericInterface, RawServerBase>,
@@ -99,7 +100,7 @@ declare namespace fastifyReplyFrom {
     getUpstream?: (
       request: FastifyRequest<RequestGenericInterface, RawServerBase>,
       base: string
-    ) => string;
+    ) => string | Promise<string>;
     method?: HTTPMethods;
     timeout?: number;
   }
@@ -128,6 +129,8 @@ declare namespace fastifyReplyFrom {
     contentTypesToEncode?: string[];
     retryMethods?: (HTTPMethods | 'TRACE')[];
     maxRetriesOn503?: number;
+    retriesCount?: number;
+    retryDelay?: (details: RetryDetails) => number | null;
     disableRequestLogging?: boolean;
     globalAgent?: boolean;
     destroyAgent?: boolean;
