@@ -194,3 +194,54 @@ test('destroys unconsumed upstream stream before retrying with custom retryDelay
   t.assert.strictEqual(await res.body.text(), 'recovered')
   t.assert.strictEqual(attempts, 2)
 })
+
+test('http2 stream reset mid-body does not crash with uncaught error when piped in custom onResponse', async (t) => {
+  const sessions = new Set()
+  const target = http2.createServer()
+  target.on('session', (session) => {
+    sessions.add(session)
+    session.on('close', () => sessions.delete(session))
+  })
+  target.on('stream', (stream) => {
+    stream.on('error', () => {})
+    stream.respond({ ':status': 200, 'content-type': 'text/plain' })
+    stream.write('chunk-1')
+    setTimeout(() => {
+      stream.close(http2.constants.NGHTTP2_CANCEL)
+    }, 20)
+  })
+
+  target.listen({ port: 0 })
+  await once(target, 'listening')
+
+  const instance = Fastify()
+  instance.register(From, {
+    base: `http://127.0.0.1:${target.address().port}`,
+    http2: true
+  })
+  instance.get('/', (_request, reply) => {
+    reply.from('', {
+      onResponse: (_request, reply, res) => {
+        reply.send(res.stream)
+      }
+    })
+  })
+
+  t.after(async () => {
+    instance.server.closeAllConnections()
+    for (const session of sessions) session.destroy()
+    await instance.close()
+    await new Promise((resolve) => target.close(resolve))
+  })
+
+  await instance.listen({ port: 0 })
+
+  try {
+    const res = await request(`http://127.0.0.1:${instance.server.address().port}/`, {
+      signal: AbortSignal.timeout(2000)
+    })
+    await res.body.text()
+  } catch {
+    // Stream reset is handled gracefully without uncaught exception
+  }
+})

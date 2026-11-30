@@ -184,7 +184,13 @@ function createRequestRetry (requestImpl, reply, retryHandler, isHttp2) {
     let retries = 0
 
     function run () {
+      let isRetried = false
+
       requestImpl(req, function (err, res) {
+        if (isRetried) {
+          return
+        }
+
         const retryDelay = retryHandler(req, res, err, retries)
         if (!reply.sent && retryDelay) {
           if (res) {
@@ -194,11 +200,12 @@ function createRequestRetry (requestImpl, reply, retryHandler, isHttp2) {
         }
         cb(err, res)
       })
-    }
 
-    function retry (after) {
-      retries += 1
-      setTimeout(run, after)
+      function retry (after) {
+        isRetried = true
+        retries += 1
+        setTimeout(run, after)
+      }
     }
 
     run()
