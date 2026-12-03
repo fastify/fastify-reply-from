@@ -171,23 +171,41 @@ function isFastifyMultipartRegistered (fastify) {
   return fastify.hasPlugin('@fastify/multipart')
 }
 
-function createRequestRetry (requestImpl, reply, retryHandler) {
+function destroyUpstreamStream (stream, isHttp2) {
+  if (isHttp2) {
+    stream.close(NGHTTP2_CANCEL)
+  } else {
+    stream.destroy()
+  }
+}
+
+function createRequestRetry (requestImpl, reply, retryHandler, isHttp2) {
   function requestRetry (req, cb) {
     let retries = 0
 
     function run () {
+      let isRetried = false
+
       requestImpl(req, function (err, res) {
+        if (isRetried) {
+          return
+        }
+
         const retryDelay = retryHandler(req, res, err, retries)
         if (!reply.sent && retryDelay) {
+          if (res) {
+            destroyUpstreamStream(res.stream, isHttp2)
+          }
           return retry(retryDelay)
         }
         cb(err, res)
       })
-    }
 
-    function retry (after) {
-      retries += 1
-      setTimeout(run, after)
+      function retry (after) {
+        isRetried = true
+        retries += 1
+        setTimeout(run, after)
+      }
     }
 
     run()
@@ -347,9 +365,9 @@ function handleDest (reply, dest, source, opts, context) {
   }
 
   if (retryDelay) {
-    requestImpl = createRequestRetry(request, reply, (req, res, err, retries) => retryDelay({ err, req, res, attempt: retries, getDefaultDelay, retriesCount }))
+    requestImpl = createRequestRetry(request, reply, (req, res, err, retries) => retryDelay({ err, req, res, attempt: retries, getDefaultDelay, retriesCount }), isHttp2)
   } else {
-    requestImpl = createRequestRetry(request, reply, getDefaultDelay)
+    requestImpl = createRequestRetry(request, reply, getDefaultDelay, isHttp2)
   }
 
   requestImpl({ method, url, qs, headers: requestHeaders, body, timeout }, (err, res) => {
@@ -401,11 +419,7 @@ function handleDest (reply, dest, source, opts, context) {
     if (reply.request.raw.aborted) {
       // the request could have been canceled before we got a response from the target
       // clean up the upstream stream to prevent leaks and skip sending a reply
-      if (isHttp2) {
-        res.stream.close(NGHTTP2_CANCEL)
-      } else {
-        res.stream.destroy()
-      }
+      destroyUpstreamStream(res.stream, isHttp2)
       // no need to send a reply for aborted requests or call the onResponse callback
       return
     }
