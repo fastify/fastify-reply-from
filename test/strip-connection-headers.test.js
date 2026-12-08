@@ -3,6 +3,7 @@
 const t = require('node:test')
 const Fastify = require('fastify')
 const From = require('..')
+const { stripHttp1ConnectionHeaders } = require('../lib/utils')
 const http = require('node:http')
 
 // RFC 7230 Section 6.1 - Connection header handling
@@ -580,4 +581,48 @@ t.test('preserves the value of a mixed-case header set by a hook (undici)', asyn
 
   t.assert.strictEqual(result.statusCode, 200)
   t.assert.strictEqual(result.body, 'ok')
+})
+
+t.test('honors headers listed by a mixed-case Connection header set by a hook (undici)', async (t) => {
+  t.plan(3)
+  const instance = Fastify()
+  instance.register(From)
+
+  t.after(() => instance.close())
+
+  const target = http.createServer((req, res) => {
+    t.assert.strictEqual(req.headers['x-hook-only'], undefined, 'X-Hook-Only should be stripped')
+    res.statusCode = 200
+    res.end('ok')
+  })
+
+  instance.addHook('preHandler', async (request) => {
+    request.headers.Connection = 'x-hook-only'
+    request.headers['X-Hook-Only'] = 'secret'
+  })
+
+  instance.get('/', (_request, reply) => {
+    reply.from(`http://localhost:${target.address().port}`)
+  })
+
+  t.after(() => target.close())
+
+  await new Promise((resolve) => instance.listen({ port: 0 }, resolve))
+  await new Promise((resolve) => target.listen({ port: 0 }, resolve))
+
+  const result = await makeRequest(instance.server.address().port, {})
+
+  t.assert.strictEqual(result.statusCode, 200)
+  t.assert.strictEqual(result.body, 'ok')
+})
+
+t.test('ignores a non-string mixed-case Connection header value', (t) => {
+  t.plan(1)
+
+  const result = stripHttp1ConnectionHeaders({
+    Connection: undefined,
+    'X-Keep': 'yes'
+  })
+
+  t.assert.deepStrictEqual(result, { 'x-keep': 'yes' })
 })
