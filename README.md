@@ -413,6 +413,10 @@ over to the outer response.
 Parameters are the original headers and the Fastify request.
 It must return the new headers object.
 
+A header of the upstream replaces the same header of the outer response,
+except `vary`: its field names are added to a `vary` that the reply already
+has, for example `Vary: Origin` set by `@fastify/cors`.
+
 #### `rewriteRequestHeaders(request, headers)`
 
 Called to rewrite the headers of the request, before them being sent to the other server.
