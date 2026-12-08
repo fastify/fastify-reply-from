@@ -543,3 +543,41 @@ t.test('preserves TE: trailers, which is not hop-by-hop (undici)', async (t) => 
   t.assert.strictEqual(result.statusCode, 200)
   t.assert.strictEqual(result.body, 'ok')
 })
+
+t.test('preserves the value of a mixed-case header set by a hook (undici)', async (t) => {
+  // Hooks can add headers with any casing, e.g. request.headers.Authorization.
+  // stripHttp1ConnectionHeaders lowercases the output name but must read the
+  // value with the original key, otherwise the value is lost.
+  t.plan(3)
+  const instance = Fastify()
+  instance.register(From)
+
+  t.after(() => instance.close())
+
+  const marker = 'Bearer test-marker'
+
+  const target = http.createServer((req, res) => {
+    t.assert.strictEqual(req.headers.authorization, marker, 'mixed-case Authorization value should reach the target')
+    res.statusCode = 200
+    res.end('ok')
+  })
+
+  instance.addHook('preHandler', async (request) => {
+    delete request.headers.cookie
+    request.headers.Authorization = marker
+  })
+
+  instance.get('/', (_request, reply) => {
+    reply.from(`http://localhost:${target.address().port}`)
+  })
+
+  t.after(() => target.close())
+
+  await new Promise((resolve) => instance.listen({ port: 0 }, resolve))
+  await new Promise((resolve) => target.listen({ port: 0 }, resolve))
+
+  const result = await makeRequest(instance.server.address().port, {})
+
+  t.assert.strictEqual(result.statusCode, 200)
+  t.assert.strictEqual(result.body, 'ok')
+})
