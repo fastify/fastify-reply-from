@@ -545,43 +545,107 @@ t.test('preserves TE: trailers, which is not hop-by-hop (undici)', async (t) => 
   t.assert.strictEqual(result.body, 'ok')
 })
 
-t.test('preserves the value of a mixed-case header set by a hook (undici)', async (t) => {
-  // Hooks can add headers with any casing, e.g. request.headers.Authorization.
-  // stripHttp1ConnectionHeaders lowercases the output name but must read the
-  // value with the original key, otherwise the value is lost.
-  t.plan(3)
-  const instance = Fastify()
-  instance.register(From)
+// Hooks can add headers with any casing, e.g. request.headers.Authorization.
+// stripHttp1ConnectionHeaders lowercases the output name but must read the
+// value with the original key, otherwise the value is lost — on the core
+// http transport the read-back `undefined` even fails the request loudly.
+const mixedCaseTransports = [
+  { name: 'undici', opts: {}, http2Target: false },
+  { name: 'core http', opts: { http: {} }, http2Target: false },
+  { name: 'http2', opts: { http2: true }, http2Target: true }
+]
 
-  t.after(() => instance.close())
-
-  const marker = 'Bearer test-marker'
-
-  const target = http.createServer((req, res) => {
-    t.assert.strictEqual(req.headers.authorization, marker, 'mixed-case Authorization value should reach the target')
+function createEchoTarget (http2Target) {
+  if (http2Target) {
+    const target = Fastify({ http2: true })
+    target.get('/', (request, reply) => {
+      reply.send({ authorization: request.headers.authorization })
+    })
+    return target
+  }
+  return http.createServer((req, res) => {
     res.statusCode = 200
-    res.end('ok')
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ authorization: req.headers.authorization }))
   })
+}
 
-  instance.addHook('preHandler', async (request) => {
-    delete request.headers.cookie
-    request.headers.Authorization = marker
-  })
-
-  instance.get('/', (_request, reply) => {
-    reply.from(`http://localhost:${target.address().port}`)
-  })
-
-  t.after(() => target.close())
-
-  await new Promise((resolve) => instance.listen({ port: 0 }, resolve))
+async function listenTarget (target, http2Target) {
+  if (http2Target) {
+    await target.listen({ port: 0 })
+    return target.server.address().port
+  }
   await new Promise((resolve) => target.listen({ port: 0 }, resolve))
+  return target.address().port
+}
 
-  const result = await makeRequest(instance.server.address().port, {})
+for (const transport of mixedCaseTransports) {
+  t.test(`preserves the value of a mixed-case header set by a hook (${transport.name})`, async (t) => {
+    t.plan(3)
+    const marker = 'Bearer test-marker'
 
-  t.assert.strictEqual(result.statusCode, 200)
-  t.assert.strictEqual(result.body, 'ok')
-})
+    const target = createEchoTarget(transport.http2Target)
+    t.after(() => target.close())
+    const targetPort = await listenTarget(target, transport.http2Target)
+
+    const instance = Fastify()
+    instance.register(From, { base: `http://localhost:${targetPort}`, ...transport.opts })
+
+    t.after(() => instance.close())
+
+    instance.addHook('preHandler', async (request) => {
+      delete request.headers.cookie
+      request.headers.Authorization = marker
+    })
+
+    instance.get('/', (_request, reply) => {
+      reply.from()
+    })
+
+    await new Promise((resolve) => instance.listen({ port: 0 }, resolve))
+
+    const result = await makeRequest(instance.server.address().port, {})
+
+    t.assert.strictEqual(result.statusCode, 200)
+    t.assert.strictEqual(JSON.parse(result.body).authorization, marker, 'mixed-case Authorization value should reach the target')
+    t.assert.ok('request proxied')
+  })
+
+  t.test(`a hook overriding the client header with another casing wins (${transport.name})`, async (t) => {
+    // The client sends a lowercase `authorization`; the hook then sets
+    // `Authorization`. Both keys coexist on the headers object, and the
+    // hook-set key is inserted later, so its value must be the one forwarded.
+    t.plan(3)
+    const hookCredential = 'Bearer hook-credential'
+
+    const target = createEchoTarget(transport.http2Target)
+    t.after(() => target.close())
+    const targetPort = await listenTarget(target, transport.http2Target)
+
+    const instance = Fastify()
+    instance.register(From, { base: `http://localhost:${targetPort}`, ...transport.opts })
+
+    t.after(() => instance.close())
+
+    instance.addHook('preHandler', async (request) => {
+      request.headers.Authorization = hookCredential
+    })
+
+    instance.get('/', (_request, reply) => {
+      reply.from()
+    })
+
+    await new Promise((resolve) => instance.listen({ port: 0 }, resolve))
+
+    const result = await makeRequest(instance.server.address().port, {
+      authorization: 'Bearer client-credential'
+    })
+
+    t.assert.strictEqual(result.statusCode, 200)
+    t.assert.strictEqual(JSON.parse(result.body).authorization, hookCredential, 'hook-set credential should replace the client one')
+    t.assert.ok('request proxied')
+  })
+}
 
 t.test('honors headers listed by a mixed-case Connection header set by a hook (undici)', async (t) => {
   t.plan(3)
