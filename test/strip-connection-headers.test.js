@@ -585,13 +585,17 @@ for (const transport of mixedCaseTransports) {
     const marker = 'Bearer test-marker'
 
     const target = createEchoTarget(transport.http2Target)
-    t.after(() => target.close())
     const targetPort = await listenTarget(target, transport.http2Target)
 
     const instance = Fastify()
     instance.register(From, { base: `http://localhost:${targetPort}`, ...transport.opts })
 
-    t.after(() => instance.close())
+    // the proxy must close before the target: on Node 20/22 the target's
+    // close does not resolve while the proxy still holds its HTTP/2 session
+    t.after(async () => {
+      await instance.close()
+      await target.close()
+    })
 
     instance.addHook('preHandler', async (request) => {
       delete request.headers.cookie
@@ -619,13 +623,15 @@ for (const transport of mixedCaseTransports) {
     const hookCredential = 'Bearer hook-credential'
 
     const target = createEchoTarget(transport.http2Target)
-    t.after(() => target.close())
     const targetPort = await listenTarget(target, transport.http2Target)
 
     const instance = Fastify()
     instance.register(From, { base: `http://localhost:${targetPort}`, ...transport.opts })
 
-    t.after(() => instance.close())
+    t.after(async () => {
+      await instance.close()
+      await target.close()
+    })
 
     instance.addHook('preHandler', async (request) => {
       request.headers.Authorization = hookCredential
