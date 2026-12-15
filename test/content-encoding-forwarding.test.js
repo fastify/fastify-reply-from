@@ -86,6 +86,12 @@ async function setup (t, transport) {
     })
   })
 
+  // Collect the body as a Buffer, which is forwarded as is.
+  instance.register(async function buffered (instance) {
+    instance.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => { done(null, body) })
+    instance.post('/buffered', (_request, reply) => { reply.from('/') })
+  })
+
   // Let Fastify parse the body.
   instance.post('/parsed', { preParsing: decode }, (_request, reply) => { reply.from('/') })
   instance.post('/replaced', { preParsing: decode }, (_request, reply) => {
@@ -96,10 +102,10 @@ async function setup (t, transport) {
   return { instance, seen }
 }
 
-function post (instance, path) {
+function post (instance, path, contentType = 'application/json') {
   return fetch(`http://localhost:${instance.server.address().port}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
+    headers: { 'content-type': contentType, 'content-encoding': 'gzip' },
     body: gzipped
   })
 }
@@ -107,6 +113,7 @@ function post (instance, path) {
 const cases = [
   { name: 'the untouched raw body keeps its content-encoding', path: '/raw', encoding: 'gzip', body: gzipped },
   { name: 'a stream decoded by a preParsing hook drops content-encoding', path: '/decoded', encoding: undefined, body: Buffer.from(payload) },
+  { name: 'a buffered body forwarded as is keeps its content-encoding', path: '/buffered', contentType: 'application/octet-stream', encoding: 'gzip', body: gzipped },
   { name: 'a parsed body serialized again drops content-encoding', path: '/parsed', encoding: undefined, body: Buffer.from(payload) },
   { name: 'a body set with the body option drops content-encoding', path: '/replaced', encoding: undefined, body: Buffer.from('{"replaced":true}') },
   { name: 'rewriteRequestHeaders can restore content-encoding for a pass-through hook', path: '/pass-through', encoding: 'gzip', body: gzipped }
@@ -119,7 +126,7 @@ for (const transport of transports) {
     for (const c of cases) {
       await t.test(c.name, async (t) => {
         seen.length = 0
-        const res = await post(instance, c.path)
+        const res = await post(instance, c.path, c.contentType)
 
         t.assert.strictEqual(res.status, 200)
         t.assert.strictEqual(await res.text(), 'ok')

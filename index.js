@@ -309,8 +309,11 @@ function handleDest (reply, dest, source, opts, context) {
       // update origin request headers after encoding
       headers['content-length'] = Buffer.byteLength(body)
       headers['content-type'] = contentType
-      // The body was parsed and serialized again, so it is not encoded.
-      delete headers['content-encoding']
+      // A body serialized again is not encoded. A Buffer or string body is
+      // forwarded as is, so it keeps the client's Content-Encoding.
+      if (shouldEncodeJSON) {
+        delete headers['content-encoding']
+      }
     }
   }
 
