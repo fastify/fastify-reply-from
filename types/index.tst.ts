@@ -65,6 +65,28 @@ app.register(replyFrom, { http2: true })
 app.register(replyFrom, fullOptions)
 app.register(replyFrom, { undici: { proxy: new URL('http://example2.com:8080') } })
 app.register(replyFrom, { undici: { proxy: { uri: 'http://example2.com:8080' } } })
+app.register(replyFrom, { base: 'https://example.com', undici: { tls: { ca: 'ca', rejectUnauthorized: true } } })
+app.register(replyFrom, {
+  base: 'https://example.com',
+  undici: {
+    proxy: 'https://example2.com:8080',
+    tls: { ca: 'upstream-ca' },
+    requestTls: { servername: 'example.com' },
+    proxyTls: { ca: 'proxy-ca' }
+  }
+})
+app.register(replyFrom, {
+  base: 'https://example.com',
+  undici: {
+    proxy: {
+      uri: 'https://example2.com:8080',
+      requestTls: { ca: 'upstream-ca' },
+      proxyTls: { ca: 'proxy-ca' }
+    }
+  }
+})
+expect(replyFrom).type.not.toBeCallableWith(app, { undici: { tls: 'ca' } }, () => {})
+expect(replyFrom).type.not.toBeCallableWith(app, { undici: { proxyTls: { ca: 1 } } }, () => {})
 
 app.register(replyFrom, { base: 'http://example.com', undici: new Agent() })
 app.register(replyFrom, { base: 'http://example.com', undici: new Pool('http://example.com') })

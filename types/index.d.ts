@@ -30,7 +30,7 @@ import {
   AgentOptions as SecureAgentOptions,
   RequestOptions as SecureRequestOptions
 } from 'node:https'
-import { Pool, ProxyAgent, Dispatcher } from 'undici'
+import { Pool, ProxyAgent, Dispatcher, buildConnector } from 'undici'
 
 declare module 'fastify' {
   interface FastifyReply {
@@ -118,13 +118,33 @@ declare namespace fastifyReplyFrom {
     agents?: { 'http:': Agent, 'https:': SecureAgent }
   }
 
+  type UndiciTlsOptions = buildConnector.BuildOptions
+
+  interface UndiciOptions extends Omit<Pool.Options, 'tls'> {
+    /**
+     * TLS options for the upstream connection. When `proxy` is set, these
+     * apply to the upstream server, not the proxy, and take precedence over
+     * `requestTls`.
+     */
+    tls?: UndiciTlsOptions | null;
+    proxy?: string | URL | ProxyAgent.Options;
+    /**
+     * TLS options for the upstream connection when `proxy` is set.
+     */
+    requestTls?: UndiciTlsOptions;
+    /**
+     * TLS options for the connection to the proxy itself when `proxy` is set.
+     */
+    proxyTls?: UndiciTlsOptions;
+  }
+
   export interface FastifyReplyFromOptions {
     base?: string | string[];
     cacheURLs?: number;
     disableCache?: boolean;
     http?: HttpOptions;
     http2?: Http2Options | boolean;
-    undici?: Pool.Options & { proxy?: string | URL | ProxyAgent.Options } | { request: Dispatcher['request'] };
+    undici?: UndiciOptions | { request: Dispatcher['request'] };
     balancedPoolOptions?: Pool.Options & Record<string, unknown>;
     contentTypesToEncode?: string[];
     retryMethods?: (HTTPMethods | 'TRACE')[];
