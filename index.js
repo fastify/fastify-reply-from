@@ -261,10 +261,14 @@ function handleDest (reply, dest, source, opts, context) {
 
       headers['content-length'] = Buffer.byteLength(body)
       headers['content-type'] = opts.contentType
+      // The new body is not the client's message, so the client's
+      // Content-Encoding does not describe it.
+      delete headers['content-encoding']
     } else {
       body = undefined
       headers['content-length'] = 0
       delete headers['content-type']
+      delete headers['content-encoding']
     }
   } else if (reply.request.body !== undefined) {
     // Compare with undefined rather than test truthiness: a JSON body such
@@ -278,8 +282,18 @@ function handleDest (reply, dest, source, opts, context) {
       // it and let the transport frame the body, otherwise the upstream is
       // told a length that the written bytes do not satisfy and the keep-alive
       // connection desyncs.
-      if (reply.request.body !== req && headers['content-length'] !== undefined) {
+      //
+      // The same goes for Content-Encoding: Fastify treats the stream a
+      // preParsing hook returns as the decoded body (bodyLimit applies to it,
+      // and `receivedEncodedLength` tracks the encoded bytes behind it). Request
+      // decompression such as @fastify/compress replaces the body this way, so
+      // forwarding the client's Content-Encoding would label decoded bytes as
+      // compressed and break upstreams that decode request bodies. A hook that
+      // passes the encoded bytes through unchanged can restore the header with
+      // rewriteRequestHeaders.
+      if (reply.request.body !== req) {
         delete headers['content-length']
+        delete headers['content-encoding']
       }
     } else {
       // Per RFC 7231 §3.1.1.5 if this header is not present we MAY assume application/octet-stream
@@ -295,6 +309,8 @@ function handleDest (reply, dest, source, opts, context) {
       // update origin request headers after encoding
       headers['content-length'] = Buffer.byteLength(body)
       headers['content-type'] = contentType
+      // The body was parsed and serialized again, so it is not encoded.
+      delete headers['content-encoding']
     }
   }
 

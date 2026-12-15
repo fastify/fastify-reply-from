@@ -580,6 +580,17 @@ fastify.post('/upload', (request, reply) => {
 })
 ```
 
+The client's `content-encoding` header is forwarded only when the client's raw body is streamed through unchanged. It is removed when `@fastify/reply-from` sends a different body: one set with the `body` option, a parsed body serialized again, or a stream that a `preParsing` hook returned in place of the raw request. Fastify treats that stream as the decoded body; request decompression such as [`@fastify/compress`](https://github.com/fastify/fastify-compress) works this way, so the upstream receives the decoded bytes without a stale `content-encoding`. If your `preParsing` hook passes the encoded bytes through unchanged, restore the header with [`rewriteRequestHeaders`](#rewriterequestheadersrequest-headers):
+
+```js
+reply.from('http://upstream-server.com/upload', {
+  rewriteRequestHeaders: (req, headers) => ({
+    ...headers,
+    'content-encoding': req.headers['content-encoding']
+  })
+})
+```
+
 ## License
 
 MIT
