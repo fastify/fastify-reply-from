@@ -39,11 +39,28 @@ const transports = [
   { name: 'http2', opts: { http2: true }, http2: true }
 ]
 
-// `decode`: replace the body stream with a gunzip stream in preParsing, as
-// @fastify/compress does. `passThrough`: replace it with a stream that keeps
-// the encoded bytes. `stream`: forward the parsed body as a raw stream, as
-// @fastify/http-proxy does, instead of parsing JSON.
-async function setup (t, transport, { decode = false, passThrough = false, stream = true, fromOpts = {} } = {}) {
+// Replace the body stream with a gunzip stream, as @fastify/compress does in
+// its request-decompression preParsing hook.
+function decode (request, _reply, body, done) {
+  const gunzip = zlib.createGunzip()
+  // Fastify compares the encoded bytes, not the decoded ones, with the
+  // client's content-length when it reads the body itself.
+  gunzip.receivedEncodedLength = 0
+  body.on('data', chunk => { gunzip.receivedEncodedLength += chunk.length })
+  body.pipe(gunzip)
+  done(null, gunzip)
+}
+
+// Replace the body stream with one that keeps the encoded bytes.
+function passThrough (_request, _reply, body, done) {
+  const copy = new PassThrough()
+  body.pipe(copy)
+  done(null, copy)
+}
+
+// One upstream and one proxy per transport, with a route per case, as the
+// other http2 tests do.
+async function setup (t, transport) {
   const { server: target, seen } = createTarget(transport.http2)
   await new Promise(resolve => target.listen(0, resolve))
   t.after(() => target.close())
@@ -52,103 +69,64 @@ async function setup (t, transport, { decode = false, passThrough = false, strea
   t.after(() => instance.close())
   instance.register(From, { base: `http://localhost:${target.address().port}`, ...transport.opts })
 
-  if (stream) {
+  // Forward the body as a raw stream, as @fastify/http-proxy does.
+  instance.register(async function streaming (instance) {
+    instance.removeAllContentTypeParsers()
     instance.addContentTypeParser('*', (_req, body, done) => { done(null, body) })
-    instance.removeContentTypeParser('application/json')
-    instance.addContentTypeParser('application/json', (_req, body, done) => { done(null, body) })
-  }
-  if (decode) {
-    instance.addHook('preParsing', (request, _reply, body, done) => {
-      if (request.headers['content-encoding'] !== 'gzip') return done(null, body)
-      const gunzip = zlib.createGunzip()
-      // Fastify compares the encoded bytes, not the decoded ones, with the
-      // client's content-length when it reads the body itself.
-      gunzip.receivedEncodedLength = 0
-      body.on('data', chunk => { gunzip.receivedEncodedLength += chunk.length })
-      body.pipe(gunzip)
-      done(null, gunzip)
+
+    instance.post('/raw', (_request, reply) => { reply.from('/') })
+    instance.post('/decoded', { preParsing: decode }, (_request, reply) => { reply.from('/') })
+    instance.post('/pass-through', { preParsing: passThrough }, (_request, reply) => {
+      reply.from('/', {
+        rewriteRequestHeaders: (request, headers) => ({
+          ...headers,
+          'content-encoding': request.headers['content-encoding']
+        })
+      })
     })
-  }
-  if (passThrough) {
-    instance.addHook('preParsing', (_request, _reply, body, done) => {
-      const copy = new PassThrough()
-      body.pipe(copy)
-      done(null, copy)
-    })
-  }
-  instance.post('/', (_request, reply) => { reply.from('/', fromOpts) })
+  })
+
+  // Let Fastify parse the body.
+  instance.post('/parsed', { preParsing: decode }, (_request, reply) => { reply.from('/') })
+  instance.post('/replaced', { preParsing: decode }, (_request, reply) => {
+    reply.from('/', { body: { replaced: true } })
+  })
+
   await instance.listen({ port: 0 })
   return { instance, seen }
 }
 
-function post (instance, body, headers) {
-  return fetch(`http://localhost:${instance.server.address().port}/`, {
+function post (instance, path) {
+  return fetch(`http://localhost:${instance.server.address().port}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body
+    headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
+    body: gzipped
   })
 }
 
+const cases = [
+  { name: 'the untouched raw body keeps its content-encoding', path: '/raw', encoding: 'gzip', body: gzipped },
+  { name: 'a stream decoded by a preParsing hook drops content-encoding', path: '/decoded', encoding: undefined, body: Buffer.from(payload) },
+  { name: 'a parsed body serialized again drops content-encoding', path: '/parsed', encoding: undefined, body: Buffer.from(payload) },
+  { name: 'a body set with the body option drops content-encoding', path: '/replaced', encoding: undefined, body: Buffer.from('{"replaced":true}') },
+  { name: 'rewriteRequestHeaders can restore content-encoding for a pass-through hook', path: '/pass-through', encoding: 'gzip', body: gzipped }
+]
+
 for (const transport of transports) {
   t.test(`content-encoding forwarding (${transport.name})`, async (t) => {
-    await t.test('the untouched raw body keeps its content-encoding', async (t) => {
-      const { instance, seen } = await setup(t, transport)
-      const res = await post(instance, gzipped, { 'content-encoding': 'gzip' })
+    const { instance, seen } = await setup(t, transport)
 
-      t.assert.strictEqual(res.status, 200)
-      t.assert.strictEqual(seen.length, 1)
-      t.assert.strictEqual(seen[0].headers['content-encoding'], 'gzip')
-      t.assert.deepStrictEqual(seen[0].body, gzipped)
-    })
+    for (const c of cases) {
+      await t.test(c.name, async (t) => {
+        seen.length = 0
+        const res = await post(instance, c.path)
 
-    await t.test('a stream decoded by a preParsing hook drops content-encoding', async (t) => {
-      const { instance, seen } = await setup(t, transport, { decode: true })
-      const res = await post(instance, gzipped, { 'content-encoding': 'gzip' })
-
-      t.assert.strictEqual(res.status, 200)
-      t.assert.strictEqual(seen.length, 1)
-      t.assert.strictEqual(seen[0].headers['content-encoding'], undefined)
-      t.assert.strictEqual(seen[0].body.toString(), payload)
-    })
-
-    await t.test('a parsed body serialized again drops content-encoding', async (t) => {
-      const { instance, seen } = await setup(t, transport, { decode: true, stream: false })
-      const res = await post(instance, gzipped, { 'content-encoding': 'gzip' })
-
-      t.assert.strictEqual(res.status, 200)
-      t.assert.strictEqual(seen.length, 1)
-      t.assert.strictEqual(seen[0].headers['content-encoding'], undefined)
-      t.assert.strictEqual(seen[0].body.toString(), payload)
-    })
-
-    await t.test('a body set with the body option drops content-encoding', async (t) => {
-      // Let Fastify read the client's body: left unread, the request stream
-      // can keep the connection open and stall the test on some platforms.
-      const { instance, seen } = await setup(t, transport, { decode: true, stream: false, fromOpts: { body: { replaced: true } } })
-      const res = await post(instance, gzipped, { 'content-encoding': 'gzip' })
-
-      t.assert.strictEqual(res.status, 200)
-      t.assert.strictEqual(seen.length, 1)
-      t.assert.strictEqual(seen[0].headers['content-encoding'], undefined)
-      t.assert.strictEqual(seen[0].body.toString(), '{"replaced":true}')
-    })
-
-    await t.test('rewriteRequestHeaders can restore content-encoding for a pass-through hook', async (t) => {
-      const { instance, seen } = await setup(t, transport, {
-        passThrough: true,
-        fromOpts: {
-          rewriteRequestHeaders: (request, headers) => ({
-            ...headers,
-            'content-encoding': request.headers['content-encoding']
-          })
-        }
+        t.assert.strictEqual(res.status, 200)
+        t.assert.strictEqual(await res.text(), 'ok')
+        t.assert.strictEqual(seen.length, 1)
+        t.assert.strictEqual(seen[0].headers['content-encoding'], c.encoding)
+        t.assert.deepStrictEqual(seen[0].body, c.body)
       })
-      const res = await post(instance, gzipped, { 'content-encoding': 'gzip' })
-
-      t.assert.strictEqual(res.status, 200)
-      t.assert.strictEqual(seen.length, 1)
-      t.assert.strictEqual(seen[0].headers['content-encoding'], 'gzip')
-      t.assert.deepStrictEqual(seen[0].body, gzipped)
-    })
+    }
   })
 }
