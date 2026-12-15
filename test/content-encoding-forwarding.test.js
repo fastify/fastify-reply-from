@@ -122,7 +122,9 @@ for (const transport of transports) {
     })
 
     await t.test('a body set with the body option drops content-encoding', async (t) => {
-      const { instance, seen } = await setup(t, transport, { fromOpts: { body: { replaced: true } } })
+      // Let Fastify read the client's body: left unread, the request stream
+      // can keep the connection open and stall the test on some platforms.
+      const { instance, seen } = await setup(t, transport, { decode: true, stream: false, fromOpts: { body: { replaced: true } } })
       const res = await post(instance, gzipped, { 'content-encoding': 'gzip' })
 
       t.assert.strictEqual(res.status, 200)
