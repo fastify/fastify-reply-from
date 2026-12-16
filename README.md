@@ -213,6 +213,12 @@ proxy.register(require('@fastify/reply-from'), {
 })
 ```
 
+When using `undici.proxy`, `undici.tls` applies to the upstream HTTPS server,
+not the proxy. The upstream can also be configured with Undici's
+`undici.requestTls`; if both are set, `undici.tls` takes precedence for
+properties specified in both. Use `undici.proxyTls` to configure the HTTPS
+connection to the proxy itself.
+
 When using Node's HTTP transport, pass the CA as
 `http.requestOptions.ca`. For HTTP/2, use `http2.sessionOptions.ca`.
 Certificate verification can be disabled by setting `rejectUnauthorized: false`
