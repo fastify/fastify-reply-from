@@ -324,6 +324,10 @@ By Default: 10
 
 - `handler`. Required
 
+By default the delay before a retry is taken from the `Retry-After` response header, as a number of seconds or an HTTP-date, and is at most 30 seconds.
+Without a usable `Retry-After` it is `42 * Math.random() * (retries + 1)` milliseconds.
+A `retryDelay` handler can use another delay.
+
 This plugin gives the client an option to pass their own retry callback to allow the client to define what retryDelay they would like on any retries
 outside the scope of what is handled by default in fastify-reply-from. To see the default please refer to index.js `getDefaultDelay()`
 If a `handler` is passed to the `retryDelay` object the onus is on the client to invoke the default retry logic in their callback otherwise default cases such as 500 will not be handled
