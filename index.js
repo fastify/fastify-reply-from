@@ -171,6 +171,30 @@ function isFastifyMultipartRegistered (fastify) {
   return fastify.hasPlugin('@fastify/multipart')
 }
 
+// Longest delay taken from a Retry-After header, the default maxTimeout of
+// undici's RetryHandler. It is also below what setTimeout accepts.
+const MAX_RETRY_AFTER_DELAY = 30 * 1000
+// IMF-fixdate and RFC 850 end with GMT, asctime with the year
+const HTTP_DATE = /^[a-z]{3,9}\b.*\d\d:\d\d:\d\d( GMT| \d{4})$/i
+
+// Retry-After is either a number of seconds or an HTTP-date (RFC 9110, 10.2.3).
+// Returns the delay in milliseconds, or null if the value can't be used.
+function parseRetryAfter (value) {
+  if (!value) {
+    return null
+  }
+  const text = String(value).trim()
+  let delay = NaN
+  if (/^\d+$/.test(text)) {
+    delay = Number(text) * 1000
+  } else if (HTTP_DATE.test(text)) {
+    // asctime has no time zone, and it is in GMT
+    delay = Date.parse(text.endsWith('GMT') ? text : `${text} GMT`) - Date.now()
+  }
+  // 0 would be read as "do not retry"
+  return Number.isNaN(delay) ? null : Math.min(Math.max(1, delay), MAX_RETRY_AFTER_DELAY)
+}
+
 function createRequestRetry (requestImpl, reply, retryHandler) {
   function requestRetry (req, cb) {
     let retries = 0
@@ -351,8 +375,9 @@ function handleDest (reply, dest, source, opts, context) {
       // Magic number, so why not 42? We might want to make this configurable.
       let retryAfter = 42 * Math.random() * (retries + 1)
 
-      if (res?.headers['retry-after']) {
-        retryAfter = res.headers['retry-after']
+      const retryAfterHeader = parseRetryAfter(res?.headers['retry-after'])
+      if (retryAfterHeader !== null) {
+        retryAfter = retryAfterHeader
       }
       if (res && res.statusCode === 503 && req.method === 'GET') {
         if (retriesCount === 0 && retries < maxRetriesOn503) {
