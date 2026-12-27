@@ -309,10 +309,20 @@ function handleDest (reply, dest, source, opts, context) {
       // update origin request headers after encoding
       headers['content-length'] = Buffer.byteLength(body)
       headers['content-type'] = contentType
-      // A body serialized again is not encoded. A Buffer or string body is
-      // forwarded as is, so it keeps the client's Content-Encoding.
+      // A body serialized again is not encoded. A parsed string or Buffer is
+      // only proven to still be the client's encoded message when its byte
+      // length matches the client's declared Content-Length; a preParsing hook
+      // such as request decompression can replace the stream before the parser
+      // runs, leaving decoded bytes that no longer match that length. Drop the
+      // stale Content-Encoding in that case (callers can restore it with
+      // rewriteRequestHeaders when a hook passes encoded bytes through).
       if (shouldEncodeJSON) {
         delete headers['content-encoding']
+      } else if (headers['content-encoding'] !== undefined) {
+        const clientLength = req.headers['content-length']
+        if (clientLength === undefined || Number(clientLength) !== Buffer.byteLength(body)) {
+          delete headers['content-encoding']
+        }
       }
     }
   }
