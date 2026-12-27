@@ -29,6 +29,7 @@ for (const [transport, options] of [
     let upstreamRequests = 0
     const upstream = (transport === 'http2' ? http2 : http).createServer((req, res) => {
       upstreamRequests++
+      res.setHeader('content-type', 'text/plain; charset=utf-8')
       res.end(req.url)
     })
     const app = Fastify()
@@ -106,7 +107,10 @@ test('fragment rejection uses the custom onError handler', async (t) => {
 })
 
 test('fragments in developer-supplied source URLs remain supported', async (t) => {
-  const upstream = http.createServer((req, res) => res.end(req.url))
+  const upstream = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/plain; charset=utf-8')
+    res.end(req.url)
+  })
   const app = Fastify()
   t.after(async () => {
     await app.close()
