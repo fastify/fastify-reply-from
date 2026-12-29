@@ -22,7 +22,8 @@ const {
   ConnectTimeoutError,
   UndiciSocketError,
   InternalServerError,
-  BadGatewayError
+  BadGatewayError,
+  InvalidRequestTargetError
 } = require('./lib/errors')
 
 const { NGHTTP2_CANCEL } = http2.constants
@@ -77,9 +78,16 @@ const fastifyReplyFrom = fp(function from (fastify, opts, next) {
     opts = opts || {}
     const getUpstream = opts.getUpstream || upstreamNoOp
     const onError = opts.onError || onErrorDefault
+    const requestUrl = this.request.raw.url
+
+    // Fragments are not valid in HTTP request targets. Reject them before
+    // resolving the upstream or interpreting the path and query differently.
+    if (requestUrl.includes('#')) {
+      onError(this, { error: new InvalidRequestTargetError() })
+      return this
+    }
 
     if (!source) {
-      const requestUrl = this.request.raw.url
       const queryIndex = requestUrl.indexOf('?')
       source = queryIndex >= 0 ? requestUrl.substring(0, queryIndex) : requestUrl
     }
