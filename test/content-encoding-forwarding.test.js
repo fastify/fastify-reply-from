@@ -90,10 +90,12 @@ async function setup (t, transport) {
   instance.register(async function buffered (instance) {
     instance.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => { done(null, body) })
     instance.post('/buffered', (_request, reply) => { reply.from('/') })
+    instance.post('/buffered-decoded', { preParsing: decode }, (_request, reply) => { reply.from('/') })
   })
 
   // Let Fastify parse the body.
   instance.post('/parsed', { preParsing: decode }, (_request, reply) => { reply.from('/') })
+  instance.post('/text-decoded', { preParsing: decode }, (_request, reply) => { reply.from('/') })
   instance.post('/replaced', { preParsing: decode }, (_request, reply) => {
     reply.from('/', { body: { replaced: true } })
   })
@@ -114,7 +116,9 @@ const cases = [
   { name: 'the untouched raw body keeps its content-encoding', path: '/raw', encoding: 'gzip', body: gzipped },
   { name: 'a stream decoded by a preParsing hook drops content-encoding', path: '/decoded', encoding: undefined, body: Buffer.from(payload) },
   { name: 'a buffered body forwarded as is keeps its content-encoding', path: '/buffered', contentType: 'application/octet-stream', encoding: 'gzip', body: gzipped },
+  { name: 'a buffered body from a decoding hook drops content-encoding', path: '/buffered-decoded', contentType: 'application/octet-stream', encoding: undefined, body: Buffer.from(payload) },
   { name: 'a parsed body serialized again drops content-encoding', path: '/parsed', encoding: undefined, body: Buffer.from(payload) },
+  { name: 'a parsed plain-text body from a decoding hook drops content-encoding', path: '/text-decoded', contentType: 'text/plain', encoding: undefined, body: Buffer.from(payload) },
   { name: 'a body set with the body option drops content-encoding', path: '/replaced', encoding: undefined, body: Buffer.from('{"replaced":true}') },
   { name: 'rewriteRequestHeaders can restore content-encoding for a pass-through hook', path: '/pass-through', encoding: 'gzip', body: gzipped }
 ]
