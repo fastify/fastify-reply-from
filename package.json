@@ -76,7 +76,6 @@
   },
   "dependencies": {
     "@fastify/error": "^5.0.0",
-    "end-of-stream": "^1.4.4",
     "fast-content-type-parse": "^4.0.0",
     "fast-querystring": "^1.1.2",
     "fastify-plugin": "^6.0.0",
